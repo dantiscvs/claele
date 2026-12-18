@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Claele</title>
+  <script type="importmap">
+    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+  </script>
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -64,10 +67,43 @@
       user-select: none;
     }
 
-    elevenlabs-convai {
-      --convai-background-color: transparent;
-      --convai-button-color: rgba(255,255,255,0.08);
-      --convai-button-border-color: rgba(255,255,255,0.15);
+    /* Avatar + call controls */
+    .widget-area { flex-direction: column; gap: 1.25rem; width: 100%; }
+    .avatar-stage {
+      position: relative;
+      width: min(420px, 88vw);
+      aspect-ratio: 4 / 5;
+    }
+    .avatar-stage canvas {
+      width: 100%; height: 100%; display: block;
+      -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%);
+      mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%);
+    }
+    .avatar-stage.no-webgl canvas { display: none; }
+    .talk-btn {
+      min-width: 200px;
+      min-height: 48px;
+      padding: 0.75rem 1.5rem;
+      border-radius: 999px;
+      background: rgba(82,255,158,0.07);
+      border: 1px solid rgba(82,255,158,0.35);
+      color: #d9ffe9;
+      font-size: 0.78rem;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 0.2s, border-color 0.2s;
+    }
+    .talk-btn:hover:not(:disabled) { background: rgba(82,255,158,0.14); border-color: rgba(82,255,158,0.6); }
+    .talk-btn:focus-visible { outline: 2px solid #52ff9e; outline-offset: 3px; }
+    .talk-btn:disabled { opacity: 0.5; cursor: wait; }
+    .talk-btn.live { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.3); color: #fff; }
+    .call-status {
+      min-height: 1rem;
+      font-size: 0.68rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: rgba(170,255,205,0.6);
     }
 
     /* Pending / loading screens */
@@ -267,7 +303,11 @@
 
     <!-- Main widget (shown when approved) -->
     <div class="widget-area" id="widget-area" style="display:none">
-      <elevenlabs-convai agent-id="agent_4001kyds411mf0ht9ahcn81rc5bt"></elevenlabs-convai>
+      <div class="avatar-stage" id="avatar-stage">
+        <canvas id="avatar-canvas" role="img" aria-label="Claele, a glowing holographic head"></canvas>
+      </div>
+      <button class="talk-btn" id="talk-btn" type="button" disabled>Talk to Claele</button>
+      <div class="call-status" id="call-status" aria-live="polite"></div>
     </div>
 
     <div class="tagline">speak &middot; think &middot; explore</div>
@@ -296,7 +336,7 @@
     </div>
   </div>
 
-  <script src="https://elevenlabs.io/convai-widget/index.js" async type="text/javascript"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.44.0/dist/lib.iife.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 
   <script>
@@ -466,40 +506,107 @@
         if (d.memories) pastMemories = d.memories;
       } catch(e) {}
 
-      const widget = document.querySelector('elevenlabs-convai');
-      widget.setAttribute('dynamic-variables', JSON.stringify({
-        past_memories: pastMemories,
-        user_name: profile.name || 'there',
-        user_context: profile.user_context || '',
-        user_id: user_id
-      }));
+      window.claeleCall = {
+        agentId: 'agent_4001kyds411mf0ht9ahcn81rc5bt',
+        dynamicVariables: {
+          past_memories: pastMemories,
+          user_name: profile.name || 'there',
+          user_context: profile.user_context || '',
+          user_id: user_id
+        },
+        userId: user_id
+      };
       showScreen('widget');
       renderContextSection(profile.user_context);
-
-      let postCallSent = false;
-      function triggerPostCall(conversationId) {
-        if (!conversationId || postCallSent) return;
-        postCallSent = true;
-        fetch('https://theadventure.app.n8n.cloud/webhook/claele-post-call', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ conversation_id: conversationId, user_id: user_id })
-        }).catch(() => {});
-      }
-
-      function getConvId(e) {
-        return e.detail?.conversation_id || e.detail?.conversationId || e.detail?.id;
-      }
-
-      ['disconnect', 'conversation-end', 'session-end', 'elevenlabs-convai:disconnect'].forEach(function(evt) {
-        widget.addEventListener(evt, function(e) { triggerPostCall(getConvId(e)); });
-      });
-      ['elevenlabs-convai:disconnect', 'elevenlabs-convai:call-end'].forEach(function(evt) {
-        window.addEventListener(evt, function(e) { triggerPostCall(getConvId(e)); });
-      });
+      window.dispatchEvent(new Event('claele:ready'));
     }
 
+    // Sent once per conversation, when it ends: builds Claele's memory in n8n.
+    const _postCallSent = new Set();
+    window.claeleOnCallEnd = function(conversationId) {
+      if (!conversationId || _postCallSent.has(conversationId) || !_userId) return;
+      _postCallSent.add(conversationId);
+      fetch('https://theadventure.app.n8n.cloud/webhook/claele-post-call', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversation_id: conversationId, user_id: _userId })
+      }).catch(() => {});
+    };
+
     init();
+  </script>
+
+  <script type="module">
+    import { ClaeleAvatar } from './avatar/avatar.js';
+
+    const btn = document.getElementById('talk-btn');
+    const statusEl = document.getElementById('call-status');
+    const STATUS = { idle: '', connecting: 'Connecting…', listening: 'Listening', speaking: 'Speaking' };
+
+    let avatar = null;
+    try {
+      avatar = await new ClaeleAvatar(document.getElementById('avatar-canvas'), { modelUrl: 'avatar/claele-head.glb' }).init();
+    } catch (e) {
+      console.warn('Avatar unavailable', e);
+      document.getElementById('avatar-stage').classList.add('no-webgl');
+    }
+
+    let conversation = null, conversationId = null, mode = 'idle';
+    function setMode(m) {
+      mode = m;
+      statusEl.textContent = STATUS[m] || '';
+      avatar?.setMode(m);
+      const live = m !== 'idle';
+      btn.classList.toggle('live', live);
+      btn.textContent = live ? 'End conversation' : 'Talk to Claele';
+    }
+
+    async function start() {
+      const cfg = window.claeleCall;
+      if (!cfg) return;
+      btn.disabled = true;
+      setMode('connecting');
+      try {
+        (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach((t) => t.stop()); // ask once, up front
+        conversation = await ElevenLabsClient.Conversation.startSession({
+          agentId: cfg.agentId,
+          connectionType: 'websocket', // needed for per-character audio timings
+          dynamicVariables: cfg.dynamicVariables,
+          userId: cfg.userId,
+          onConnect: ({ conversationId: id }) => { conversationId = id; },
+          onModeChange: ({ mode: m }) => setMode(m === 'speaking' ? 'speaking' : 'listening'),
+          onAudioAlignmentPlayback: ({ alignment }) => avatar?.onAlignment(alignment),
+          onInterruption: () => avatar?.interrupt(),
+          onDisconnect: () => end(true),
+          onError: (msg) => { console.warn('Conversation error', msg); },
+        });
+        conversationId = conversationId || conversation.getId?.();
+        avatar?.attach(conversation);
+        setMode('listening');
+      } catch (e) {
+        console.warn(e);
+        conversation = null;
+        setMode('idle');
+        statusEl.textContent = e && e.name === 'NotAllowedError' ? 'Microphone access is needed to talk' : 'Could not connect. Try again.';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function end(fromServer) {
+      const c = conversation;
+      conversation = null;
+      if (c && !fromServer) { try { await c.endSession(); } catch (e) {} }
+      avatar?.detach();
+      setMode('idle');
+      if (conversationId) window.claeleOnCallEnd(conversationId);
+      conversationId = null;
+    }
+
+    btn.addEventListener('click', () => (conversation || mode !== 'idle' ? end(false) : start()));
+    const enable = () => { btn.disabled = false; };
+    if (window.claeleCall) enable(); else window.addEventListener('claele:ready', enable, { once: true });
+    window.addEventListener('pagehide', () => { if (conversation) end(false); });
   </script>
 </body>
 </html>
