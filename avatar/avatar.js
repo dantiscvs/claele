@@ -171,8 +171,10 @@ export class ClaeleAvatar {
     const gltf = await new GLTFLoader().loadAsync(this.modelUrl);
     let head = null;
     gltf.scene.traverse((o) => { if (o.isMesh && o.morphTargetDictionary) head = o; });
+    const names = { ...head.morphTargetDictionary }; // updateMorphTargets() would lose the names
     head.geometry = sculptHead(head.geometry);
     head.updateMorphTargets();
+    head.morphTargetDictionary = names;
     const bb = head.geometry.userData.baseBox;
     this.uniforms.uCenter.value.copy(bb.getCenter(new THREE.Vector3()));
     this.uniforms.uScale.value = 3.3 / (bb.max.y - bb.min.y);
@@ -268,7 +270,7 @@ export class ClaeleAvatar {
     // mouth
     let w = this.track.sample(now);
     if (w) {
-      const amp = this.levelSource || this.conv ? 0.55 + 0.9 * clamp01(this.vol * 1.6) : 1;
+      const amp = this.levelSource || this.conv ? 0.5 + 0.6 * clamp01(this.vol * 1.6) : 1;
       for (const k of ['jawOpen', 'mouthLowerDown_L', 'mouthLowerDown_R']) w[k] = (w[k] || 0) * amp;
     } else if (speaking && this.vol > 0.02) {
       // no timings: open with loudness, shape from the spectrum
