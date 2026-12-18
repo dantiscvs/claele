@@ -50,14 +50,17 @@ function sculptHead(src) {
   const bb = new THREE.Box3().setFromBufferAttribute(pos);
   // model-space box of the original FaceCap head (x, y, z)
   const W0 = [-1.149, -1.455, -1.851], W1 = [1.1577, 1.8723, 1.1693];
-  const to = (q, k) => W0[k] + (q - bb.min.getComponent(k)) / (bb.max.getComponent(k) - bb.min.getComponent(k)) * (W1[k] - W0[k]);
-  const from = (w, k) => bb.min.getComponent(k) + (w - W0[k]) / (W1[k] - W0[k]) * (bb.max.getComponent(k) - bb.min.getComponent(k));
+  // raw Y runs downwards in this file (the node transform flips it), so Y is mirrored here
+  const FLIP = [false, true, false];
+  const frac = (q, k) => { const f = (q - bb.min.getComponent(k)) / (bb.max.getComponent(k) - bb.min.getComponent(k)); return FLIP[k] ? 1 - f : f; };
+  const to = (q, k) => W0[k] + frac(q, k) * (W1[k] - W0[k]);
+  const from = (w, k) => { let f = (w - W0[k]) / (W1[k] - W0[k]); if (FLIP[k]) f = 1 - f; return bb.min.getComponent(k) + f * (bb.max.getComponent(k) - bb.min.getComponent(k)); };
   const RX = 0.95, YC = 0.25, RY = 1.55, ZC = -0.35, RZ = 1.45;
   const wgt = new Float32Array(pos.count);
   const ramp = (a, b, x) => clamp01((x - a) / (b - a));
   for (let i = 0; i < pos.count; i++) {
     const x = to(pos.getX(i), 0), y = to(pos.getY(i), 1), z = to(pos.getZ(i), 2);
-    const w = ramp(0.45, 0.65, Math.abs(x)) * ramp(0.45, 0.2, z) * ramp(-1.1, -0.8, z) * ramp(-1.1, -0.85, y) * ramp(0.95, 0.7, y);
+    const w = ramp(0.55, 0.72, Math.abs(x)) * ramp(0.6, 0.35, z) * ramp(-1.1, -0.8, z) * ramp(-1.1, -0.85, y) * ramp(0.95, 0.7, y);
     if (w <= 0) continue;
     wgt[i] = w;
     const lim = RX * Math.sqrt(Math.max(0.05, 1 - ((y - YC) / RY) ** 2 - ((z - ZC) / RZ) ** 2));
@@ -81,6 +84,16 @@ function sculptHead(src) {
     arr.set(tmp);
   }
   g.computeVertexNormals();
+  // mark the mouth cavity (everything behind the lips) so it can glow like the eyes
+  const inMouth = (x, y) => Math.abs(x) < 0.3 && y > -0.7 && y < -0.25;
+  let lipZ = -Infinity;
+  for (let i = 0; i < pos.count; i++) { const x = to(pos.getX(i), 0), y = to(pos.getY(i), 1); if (inMouth(x, y)) lipZ = Math.max(lipZ, to(pos.getZ(i), 2)); }
+  const cav = new Float32Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    const x = to(pos.getX(i), 0), y = to(pos.getY(i), 1), z = to(pos.getZ(i), 2);
+    if (inMouth(x, y) && z > lipZ - 0.9) cav[i] = clamp01((lipZ - 0.06 - z) / 0.06);
+  }
+  g.setAttribute('cavity', new THREE.BufferAttribute(cav, 1));
   g.userData.baseBox = new THREE.Box3().setFromBufferAttribute(pos);
   return g;
 }
@@ -90,10 +103,11 @@ function hologramMaterial(uniforms) {
   const m = new THREE.MeshStandardMaterial({ color: 0x0c2418, roughness: 0.12, metalness: 0.85 });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
-    sh.vertexShader = 'varying vec3 vP;\nuniform vec3 uCenter; uniform float uScale;\n' + sh.vertexShader.replace(
-      '#include <project_vertex>', '#include <project_vertex>\n vP = (transformed - uCenter) * uScale;');
+    sh.vertexShader = 'varying vec3 vP; varying float vCav; attribute float cavity;\nuniform vec3 uCenter; uniform float uScale;\n' + sh.vertexShader.replace(
+      '#include <project_vertex>', '#include <project_vertex>\n vP = (transformed - uCenter) * uScale; vCav = cavity;');
     sh.fragmentShader = `
-      varying vec3 vP;
+      varying vec3 vP; varying float vCav;
+      uniform vec3 uInner;
       uniform float uTime, uGlow, uRain, uSpeak, uRainAmt;
       uniform vec3 uColor;
       uniform sampler2D uGlyphs;
@@ -124,6 +138,7 @@ function hologramMaterial(uniforms) {
       col += mix(uColor, vec3(0.85, 1.0, 0.9), lead) * rain * (0.5 + 0.45 * uGlow);
       col += uColor * sweep * 0.22 * (0.6 + uGlow);
       col *= lines;
+      col = mix(col, uInner, smoothstep(0.0, 0.35, vCav)); // the light inside, seen through the mouth
       outgoingLight = col;
       #include <opaque_fragment>`);
   };
@@ -165,7 +180,7 @@ export class ClaeleAvatar {
     this.uniforms = {
       uTime: { value: 0 }, uGlow: { value: 0.3 }, uRain: { value: 1 }, uSpeak: { value: 0 }, uRainAmt: { value: 1 },
       uColor: { value: GREEN.clone() }, uGlyphs: { value: glyphAtlas() },
-      uCenter: { value: new THREE.Vector3() }, uScale: { value: 1 },
+      uCenter: { value: new THREE.Vector3() }, uScale: { value: 1 }, uInner: { value: new THREE.Color(1, 1, 1) },
     };
 
     const gltf = await new GLTFLoader().loadAsync(this.modelUrl);
@@ -306,6 +321,7 @@ export class ClaeleAvatar {
     u.uTime.value = t; u.uGlow.value = this.glow;
     u.uRain.value += ((speaking ? 1.8 : this.mode === 'idle' ? 0.7 : 1.1) - u.uRain.value) * (1 - Math.exp(-dt / 0.5));
     this.innerMat.color.copy(GREEN).lerp(new THREE.Color(1, 1, 1), 0.45).multiplyScalar(0.5 + 1.3 * this.glow);
+    u.uInner.value.copy(this.innerMat.color);
     this.glowLight.intensity = 0.8 + 2.5 * this.glow;
     this.bloom.strength = 0.35 + 0.35 * this.glow;
 
