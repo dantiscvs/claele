@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>Claele — voice test</title>
+  <script type="importmap">
+    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+  </script>
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #000;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      color: #fff;
+      padding: 2rem 1rem;
+    }
+
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,0.7) 100%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .wrapper {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0;
+      width: 100%;
+      max-width: 420px;
+    }
+
+    .wordmark {
+      font-size: 1.15rem;
+      font-weight: 300;
+      letter-spacing: 0.25em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.55);
+      margin-bottom: 2.5rem;
+      user-select: none;
+    }
+
+    .widget-area {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .tagline {
+      margin-top: 2.5rem;
+      font-size: 0.72rem;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.18);
+      user-select: none;
+    }
+
+    /* Avatar + call controls */
+    .widget-area { flex-direction: column; gap: 1.25rem; width: 100%; }
+    .avatar-stage {
+      position: relative;
+      width: min(420px, 88vw);
+      aspect-ratio: 4 / 5;
+    }
+    .avatar-stage canvas {
+      width: 100%; height: 100%; display: block;
+      -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%);
+      mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%);
+    }
+    .avatar-stage.no-webgl canvas { display: none; }
+    .talk-btn {
+      min-width: 200px;
+      min-height: 48px;
+      padding: 0.75rem 1.5rem;
+      border-radius: 999px;
+      background: rgba(160,210,200,0.05);
+      border: 1px solid rgba(160,210,200,0.28);
+      color: rgba(225,240,236,0.85);
+      font-size: 0.78rem;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 0.2s, border-color 0.2s;
+    }
+    .talk-btn:hover:not(:disabled) { background: rgba(160,210,200,0.1); border-color: rgba(160,210,200,0.5); }
+    .talk-btn:focus-visible { outline: 2px solid rgba(190,225,218,0.8); outline-offset: 3px; }
+    .talk-btn:disabled { opacity: 0.5; cursor: wait; }
+    .talk-btn.live { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.3); color: #fff; }
+    .call-status {
+      min-height: 1rem;
+      font-size: 0.68rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: rgba(190,220,214,0.55);
+    }
+
+    /* Pending / loading screens */
+    .status-screen {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 1rem;
+      text-align: center;
+      padding: 0 2rem;
+    }
+    .status-screen.visible { display: flex; }
+    .status-screen p {
+      font-size: 0.8rem;
+      color: rgba(255,255,255,0.35);
+      line-height: 1.6;
+      max-width: 280px;
+    }
+    .status-screen .label {
+      font-size: 0.75rem;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.4);
+    }
+    .signout {
+      margin-top: 1rem;
+      font-size: 0.72rem;
+      color: rgba(255,255,255,0.25);
+      cursor: pointer;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      background: none;
+      border: none;
+      transition: color 0.2s;
+    }
+    .signout:hover { color: rgba(255,255,255,0.55); }
+
+    /* Context section */
+    .context-section {
+      display: none;
+      width: 100%;
+      margin-top: 2rem;
+      border-top: 1px solid rgba(255,255,255,0.07);
+      padding-top: 1.25rem;
+    }
+    .context-section.visible { display: block; }
+
+    .context-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.6rem;
+    }
+    .context-label {
+      font-size: 0.6rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.25);
+    }
+    .context-edit-btn {
+      font-size: 0.65rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.3);
+      background: none;
+      border: none;
+      cursor: pointer;
+      padding: 0;
+      transition: color 0.2s;
+    }
+    .context-edit-btn:hover { color: rgba(255,255,255,0.6); }
+
+    .context-text {
+      font-size: 0.78rem;
+      color: rgba(255,255,255,0.4);
+      line-height: 1.65;
+    }
+    .context-text.empty {
+      color: rgba(255,255,255,0.2);
+      font-style: italic;
+    }
+
+    /* Edit form */
+    .context-form {
+      display: none;
+      flex-direction: column;
+      gap: 0.75rem;
+      margin-top: 1rem;
+    }
+    .context-form.visible { display: flex; }
+
+    .upload-zone {
+      width: 100%;
+      border: 1px dashed rgba(255,255,255,0.15);
+      border-radius: 6px;
+      padding: 1rem;
+      text-align: center;
+      cursor: pointer;
+      font-size: 0.78rem;
+      color: rgba(255,255,255,0.3);
+      position: relative;
+      transition: border-color 0.2s, color 0.2s;
+    }
+    .upload-zone:hover { border-color: rgba(255,255,255,0.3); color: rgba(255,255,255,0.55); }
+    .upload-zone.has-file { border-color: rgba(255,255,255,0.35); color: rgba(255,255,255,0.65); }
+    .upload-zone input[type="file"] {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+      width: 100%;
+      height: 100%;
+    }
+
+    .or-divider {
+      font-size: 0.65rem;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.18);
+      text-align: center;
+    }
+
+    textarea.ctx-textarea {
+      width: 100%;
+      min-height: 100px;
+      padding: 0.75rem 1rem;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 6px;
+      color: #fff;
+      font-size: 0.82rem;
+      font-family: inherit;
+      line-height: 1.6;
+      resize: vertical;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    textarea.ctx-textarea:focus { border-color: rgba(255,255,255,0.3); }
+    textarea.ctx-textarea::placeholder { color: rgba(255,255,255,0.2); }
+
+    .form-actions {
+      display: flex;
+      gap: 0.75rem;
+    }
+    .btn-save {
+      flex: 1;
+      padding: 0.65rem;
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 6px;
+      color: #fff;
+      font-size: 0.78rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .btn-save:hover:not(:disabled) { background: rgba(255,255,255,0.14); }
+    .btn-save:disabled { opacity: 0.35; cursor: not-allowed; }
+    .btn-cancel {
+      padding: 0.65rem 1rem;
+      background: none;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 6px;
+      color: rgba(255,255,255,0.35);
+      font-size: 0.78rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: color 0.2s;
+    }
+    .btn-cancel:hover { color: rgba(255,255,255,0.6); }
+
+    .ctx-status {
+      font-size: 0.72rem;
+      color: rgba(255,255,255,0.3);
+      text-align: center;
+      min-height: 1rem;
+    }
+  
+    .test-note { margin-top: 1.5rem; font-size: 0.66rem; letter-spacing: 0.08em; color: rgba(255,255,255,0.3); text-align: center; max-width: 320px; line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <!-- Test page: talks to the Claele agent without signing in. No memory is loaded or saved. -->
+  <div class="wrapper">
+    <div class="wordmark">Claele</div>
+    <div class="widget-area" id="widget-area" style="display:flex">
+      <div class="avatar-stage" id="avatar-stage">
+        <canvas id="avatar-canvas" role="img" aria-label="Claele, a ghostly head made of points"></canvas>
+      </div>
+      <button class="talk-btn" id="talk-btn" type="button" disabled>Talk to Claele</button>
+      <div class="call-status" id="call-status" aria-live="polite"></div>
+    </div>
+    <div class="tagline">speak &middot; think &middot; explore</div>
+    <p class="test-note">Voice test page: no sign-in, no memory. Conversations here are not saved to Claele's memory.</p>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.44.0/dist/lib.iife.js"></script>
+  <script>
+    window.claeleCall = {
+      agentId: 'agent_4001kyds411mf0ht9ahcn81rc5bt',
+      dynamicVariables: { past_memories: '', user_name: 'there', user_context: '', user_id: 'voice-test' },
+      userId: 'voice-test'
+    };
+    window.claeleOnCallEnd = function() {};
+  </script>
+  <script type="module">
+    import { ClaeleAvatar } from './avatar/avatar.js';
+
+    const btn = document.getElementById('talk-btn');
+    const statusEl = document.getElementById('call-status');
+    const STATUS = { idle: '', connecting: 'Connecting…', listening: 'Listening', speaking: 'Speaking' };
+
+    let avatar = null;
+    try {
+      avatar = await new ClaeleAvatar(document.getElementById('avatar-canvas'), { modelUrl: 'avatar/claele-head.glb' }).init();
+    } catch (e) {
+      console.warn('Avatar unavailable', e);
+      document.getElementById('avatar-stage').classList.add('no-webgl');
+    }
+
+    let conversation = null, conversationId = null, mode = 'idle';
+    function setMode(m) {
+      mode = m;
+      statusEl.textContent = STATUS[m] || '';
+      avatar?.setMode(m);
+      const live = m !== 'idle';
+      btn.classList.toggle('live', live);
+      btn.textContent = live ? 'End conversation' : 'Talk to Claele';
+    }
+
+    async function start() {
+      const cfg = window.claeleCall;
+      if (!cfg) return;
+      btn.disabled = true;
+      setMode('connecting');
+      try {
+        (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach((t) => t.stop()); // ask once, up front
+        conversation = await ElevenLabsClient.Conversation.startSession({
+          agentId: cfg.agentId,
+          connectionType: 'websocket', // needed for per-character audio timings
+          dynamicVariables: cfg.dynamicVariables,
+          userId: cfg.userId,
+          onConnect: ({ conversationId: id }) => { conversationId = id; },
+          onModeChange: ({ mode: m }) => setMode(m === 'speaking' ? 'speaking' : 'listening'),
+          onAudioAlignmentPlayback: ({ alignment }) => avatar?.onAlignment(alignment),
+          onInterruption: () => avatar?.interrupt(),
+          onDisconnect: () => end(true),
+          onError: (msg) => { console.warn('Conversation error', msg); },
+        });
+        conversationId = conversationId || conversation.getId?.();
+        avatar?.attach(conversation);
+        setMode('listening');
+      } catch (e) {
+        console.warn(e);
+        conversation = null;
+        setMode('idle');
+        statusEl.textContent = e && e.name === 'NotAllowedError' ? 'Microphone access is needed to talk' : 'Could not connect. Try again.';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function end(fromServer) {
+      const c = conversation;
+      conversation = null;
+      if (c && !fromServer) { try { await c.endSession(); } catch (e) {} }
+      avatar?.detach();
+      setMode('idle');
+      
+      conversationId = null;
+    }
+
+    btn.addEventListener('click', () => (conversation || mode !== 'idle' ? end(false) : start()));
+    const enable = () => { btn.disabled = false; };
+    if (window.claeleCall) enable(); else window.addEventListener('claele:ready', enable, { once: true });
+    window.addEventListener('pagehide', () => { if (conversation) end(false); });
+  </script>
+</body>
+</html>
