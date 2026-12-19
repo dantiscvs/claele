@@ -334,7 +334,8 @@ export class ClaeleAvatar {
    *   look: 'ghost' (default), a quiet cloud of points; 'matrix', the green code hologram.
    *   points: override the number of points of the ghost look (picked per device otherwise).
    */
-  constructor(canvas, { modelUrl = 'avatar/claele-head.glb', look = 'ghost', points } = {}) {
+  constructor(canvas, { modelUrl = 'avatar/claele-head.glb', modelData = null, look = 'ghost', points } = {}) {
+    this.modelData = modelData; // optional ArrayBuffer of the .glb, for self-contained pages
     this.canvas = canvas;
     this.modelUrl = modelUrl;
     this.look = look === 'matrix' ? 'matrix' : 'ghost';
@@ -363,7 +364,9 @@ export class ClaeleAvatar {
     const cam = this.camera = new THREE.PerspectiveCamera(24, 1, 0.1, 100);
     cam.position.set(0, 0.1, 5.7); cam.lookAt(0, 0.0, 0);
 
-    const gltf = await new GLTFLoader().loadAsync(this.modelUrl);
+    const gltf = this.modelData
+      ? await new GLTFLoader().parseAsync(this.modelData, '')
+      : await new GLTFLoader().loadAsync(this.modelUrl);
     let head = null;
     gltf.scene.traverse((o) => { if (o.isMesh && o.morphTargetDictionary) head = o; });
     const names = { ...head.morphTargetDictionary }; // updateMorphTargets() would lose the names
