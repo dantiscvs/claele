@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Biographer</title>
+  <script type="importmap">
+    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+  </script>
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #000;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      color: #fff;
+      padding: 2rem 1rem;
+    }
+
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,0.7) 100%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .wrapper {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0;
+      width: 100%;
+      max-width: 420px;
+    }
+
+    .wordmark {
+      font-size: 1.15rem;
+      font-weight: 300;
+      letter-spacing: 0.25em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.55);
+      margin-bottom: 2.5rem;
+      user-select: none;
+    }
+
+    .widget-area {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .tagline {
+      margin-top: 2.5rem;
+      font-size: 0.72rem;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.18);
+      user-select: none;
+    }
+
+    /* Avatar + call controls */
+    .widget-area { flex-direction: column; gap: 1.25rem; width: 100%; }
+    .avatar-stage {
+      position: relative;
+      width: min(420px, 88vw);
+      aspect-ratio: 4 / 5;
+    }
+    .avatar-stage canvas {
+      width: 100%; height: 100%; display: block;
+      -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%);
+      mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%);
+    }
+    .avatar-stage.no-webgl canvas { display: none; }
+    .talk-btn {
+      min-width: 200px;
+      min-height: 48px;
+      padding: 0.75rem 1.5rem;
+      border-radius: 999px;
+      background: rgba(160,210,200,0.05);
+      border: 1px solid rgba(160,210,200,0.28);
+      color: rgba(225,240,236,0.85);
+      font-size: 0.78rem;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 0.2s, border-color 0.2s;
+    }
+    .talk-btn:hover:not(:disabled) { background: rgba(160,210,200,0.1); border-color: rgba(160,210,200,0.5); }
+    .talk-btn:focus-visible { outline: 2px solid rgba(190,225,218,0.8); outline-offset: 3px; }
+    .talk-btn:disabled { opacity: 0.5; cursor: wait; }
+    .talk-btn.live { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.3); color: #fff; }
+    .call-status {
+      min-height: 1rem;
+      font-size: 0.68rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: rgba(190,220,214,0.55);
+    }
+
+    /* Pending / loading screens */
+    .status-screen {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 1rem;
+      text-align: center;
+      padding: 0 2rem;
+    }
+    .status-screen.visible { display: flex; }
+    .status-screen p {
+      font-size: 0.8rem;
+      color: rgba(255,255,255,0.35);
+      line-height: 1.6;
+      max-width: 280px;
+    }
+    .status-screen .label {
+      font-size: 0.75rem;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.4);
+    }
+    .signout {
+      margin-top: 1rem;
+      font-size: 0.72rem;
+      color: rgba(255,255,255,0.25);
+      cursor: pointer;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      background: none;
+      border: none;
+      transition: color 0.2s;
+    }
+    .signout:hover { color: rgba(255,255,255,0.55); }
+
+    /* Context section */
+    .context-section {
+      display: none;
+      width: 100%;
+      margin-top: 2rem;
+      border-top: 1px solid rgba(255,255,255,0.07);
+      padding-top: 1.25rem;
+    }
+    .context-section.visible { display: block; }
+
+    .context-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.6rem;
+    }
+    .context-label {
+      font-size: 0.6rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.25);
+    }
+    .context-edit-btn {
+      font-size: 0.65rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.3);
+      background: none;
+      border: none;
+      cursor: pointer;
+      padding: 0;
+      transition: color 0.2s;
+    }
+    .context-edit-btn:hover { color: rgba(255,255,255,0.6); }
+
+    .context-text {
+      font-size: 0.78rem;
+      color: rgba(255,255,255,0.4);
+      line-height: 1.65;
+    }
+    .context-text.empty {
+      color: rgba(255,255,255,0.2);
+      font-style: italic;
+    }
+
+    /* Edit form */
+    .context-form {
+      display: none;
+      flex-direction: column;
+      gap: 0.75rem;
+      margin-top: 1rem;
+    }
+    .context-form.visible { display: flex; }
+
+    .upload-zone {
+      width: 100%;
+      border: 1px dashed rgba(255,255,255,0.15);
+      border-radius: 6px;
+      padding: 1rem;
+      text-align: center;
+      cursor: pointer;
+      font-size: 0.78rem;
+      color: rgba(255,255,255,0.3);
+      position: relative;
+      transition: border-color 0.2s, color 0.2s;
+    }
+    .upload-zone:hover { border-color: rgba(255,255,255,0.3); color: rgba(255,255,255,0.55); }
+    .upload-zone.has-file { border-color: rgba(255,255,255,0.35); color: rgba(255,255,255,0.65); }
+    .upload-zone input[type="file"] {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+      width: 100%;
+      height: 100%;
+    }
+
+    .or-divider {
+      font-size: 0.65rem;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.18);
+      text-align: center;
+    }
+
+    textarea.ctx-textarea {
+      width: 100%;
+      min-height: 100px;
+      padding: 0.75rem 1rem;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 6px;
+      color: #fff;
+      font-size: 0.82rem;
+      font-family: inherit;
+      line-height: 1.6;
+      resize: vertical;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    textarea.ctx-textarea:focus { border-color: rgba(255,255,255,0.3); }
+    textarea.ctx-textarea::placeholder { color: rgba(255,255,255,0.2); }
+
+    .form-actions {
+      display: flex;
+      gap: 0.75rem;
+    }
+    .btn-save {
+      flex: 1;
+      padding: 0.65rem;
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 6px;
+      color: #fff;
+      font-size: 0.78rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .btn-save:hover:not(:disabled) { background: rgba(255,255,255,0.14); }
+    .btn-save:disabled { opacity: 0.35; cursor: not-allowed; }
+    .btn-cancel {
+      padding: 0.65rem 1rem;
+      background: none;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 6px;
+      color: rgba(255,255,255,0.35);
+      font-size: 0.78rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: color 0.2s;
+    }
+    .btn-cancel:hover { color: rgba(255,255,255,0.6); }
+
+    .ctx-status {
+      font-size: 0.72rem;
+      color: rgba(255,255,255,0.3);
+      text-align: center;
+      min-height: 1rem;
+    }
+  
+    /* Biographer: style picker + story */
+    .bio-section { display: none; width: 100%; margin-top: 2rem; border-top: 1px solid rgba(255,255,255,0.07); padding-top: 1.25rem; }
+    .bio-section.visible { display: block; }
+    .bio-label { font-size: 0.6rem; letter-spacing: 0.2em; text-transform: uppercase; color: rgba(255,255,255,0.25); margin-bottom: 0.75rem; }
+    .bio-intro { font-size: 0.8rem; color: rgba(255,255,255,0.45); line-height: 1.6; margin-bottom: 1rem; }
+    .style-list { display: flex; flex-direction: column; gap: 0.6rem; }
+    .style-option {
+      text-align: left; padding: 0.8rem 1rem; border-radius: 8px; cursor: pointer; font-family: inherit;
+      background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); color: rgba(255,255,255,0.75);
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .style-option:hover { border-color: rgba(160,210,200,0.4); }
+    .style-option.selected { border-color: rgba(160,210,200,0.7); background: rgba(160,210,200,0.07); }
+    .style-option strong { display: block; font-size: 0.82rem; font-weight: 500; margin-bottom: 0.2rem; }
+    .style-option span { font-size: 0.74rem; color: rgba(255,255,255,0.4); line-height: 1.5; }
+    .chapter { padding: 0.75rem 0; border-bottom: 1px solid rgba(255,255,255,0.05); }
+    .chapter:last-child { border-bottom: none; }
+    .chapter-title { font-size: 0.85rem; color: rgba(255,255,255,0.75); }
+    .chapter-meta { font-size: 0.68rem; color: rgba(255,255,255,0.3); margin-top: 0.2rem; }
+    .chapter-text { display: none; font-size: 0.8rem; color: rgba(255,255,255,0.5); line-height: 1.75; margin-top: 0.6rem; white-space: pre-wrap; }
+    .chapter.open .chapter-text { display: block; }
+    .chapter button.link { background: none; border: none; padding: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+    .story-empty { font-size: 0.78rem; color: rgba(255,255,255,0.25); font-style: italic; line-height: 1.6; }
+    .bio-actions { display: flex; gap: 1rem; margin-top: 1rem; flex-wrap: wrap; }
+    .bio-actions button, .bio-actions a {
+      font-size: 0.65rem; letter-spacing: 0.1em; text-transform: uppercase; color: rgba(255,255,255,0.35);
+      background: none; border: none; cursor: pointer; padding: 0; text-decoration: none;
+    }
+    .bio-actions button:hover, .bio-actions a:hover { color: rgba(255,255,255,0.65); }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <div class="wordmark">Biographer</div>
+
+    <div class="status-screen" id="screen-loading">
+      <div class="label">Loading...</div>
+    </div>
+
+    <div class="status-screen" id="screen-pending">
+      <div class="label">Pending approval</div>
+      <p>Your account is being reviewed. You'll have access shortly.</p>
+      <button class="signout" onclick="signOut()">Sign out</button>
+    </div>
+
+    <div class="widget-area" id="widget-area" style="display:none">
+      <div class="avatar-stage" id="avatar-stage">
+        <canvas id="avatar-canvas" role="img" aria-label="Biographer, a glowing holographic head"></canvas>
+      </div>
+      <button class="talk-btn" id="talk-btn" type="button" disabled>Tell your story</button>
+      <div class="call-status" id="call-status" aria-live="polite"></div>
+    </div>
+
+    <div class="tagline">remember &middot; tell &middot; write</div>
+
+    <!-- First visit: choose how the book should read -->
+    <div class="bio-section" id="style-section">
+      <div class="bio-label">How should your book read?</div>
+      <p class="bio-intro">Pick a voice for your life story. You can change it later; it shapes how each chapter is written.</p>
+      <div class="style-list" id="style-list"></div>
+      <div class="ctx-status" id="style-status"></div>
+    </div>
+
+    <!-- The story so far -->
+    <div class="bio-section" id="story-section">
+      <div class="bio-label">Your story so far</div>
+      <div id="chapter-list"></div>
+      <div class="bio-actions">
+        <button type="button" onclick="downloadDraft()">Download draft</button>
+        <button type="button" onclick="showStylePicker()">Change style</button>
+        <a href="index.html">Talk to Claele</a>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.44.0/dist/lib.iife.js"></script>
+
+  <script>
+    const SB_URL = 'https://fzgaarcrfkdyelzrzuma.supabase.co';
+    const SB_KEY = 'sb_publishable_3rt8BhmvvGH93RrhYvo0aw_u54IYVQ3';
+    const MEMORY_LIMIT = 30;
+
+    // The Biographer agent in ElevenLabs (Agents Platform). Empty until it is created.
+    const BIOGRAPHER_AGENT_ID = '';
+
+    let _userId = null;
+    let _session = null;
+    let _profile = null;
+    let _styles = [];
+    let _chapters = [];
+    function showScreen(id) {
+      ['screen-loading', 'screen-pending'].forEach(s => {
+        document.getElementById(s).classList.remove('visible');
+      });
+      document.getElementById('widget-area').style.display = 'none';
+      if (id === 'widget') {
+        document.getElementById('widget-area').style.display = 'flex';
+      } else {
+        document.getElementById(id).classList.add('visible');
+      }
+    }
+
+    function signOut() {
+      localStorage.removeItem('claele_session');
+      window.location.href = 'login.html';
+    }
+
+    // Exchanges the stored refresh token for a new access token (they last ~1h).
+    async function refreshSession() {
+      if (!_session || !_session.refresh_token) return false;
+      try {
+        const res = await fetch(SB_URL + '/auth/v1/token?grant_type=refresh_token', {
+          method: 'POST',
+          headers: { 'apikey': SB_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: _session.refresh_token })
+        });
+        if (!res.ok) return false;
+        const d = await res.json();
+        _session = { access_token: d.access_token, refresh_token: d.refresh_token, user_id: d.user.id };
+        localStorage.setItem('claele_session', JSON.stringify(_session));
+        return true;
+      } catch(e) { return false; }
+    }
+
+    // fetch() against Supabase with the user's token; refreshes once on 401,
+    // and sends the user back to sign in if the session can't be renewed.
+    async function sbFetch(pathOrUrl, opts = {}, retried = false) {
+      const url = pathOrUrl.startsWith('http') ? pathOrUrl : SB_URL + pathOrUrl;
+      const res = await fetch(url, {
+        ...opts,
+        headers: {
+          'apikey': SB_KEY,
+          'Authorization': `Bearer ${_session.access_token}`,
+          'Content-Type': 'application/json',
+          ...(opts.headers || {})
+        }
+      });
+      if (res.status === 401 && !retried) {
+        if (await refreshSession()) return sbFetch(pathOrUrl, opts, true);
+        signOut();
+        throw new Error('Session expired');
+      }
+      return res;
+    }
+
+    async function sbGet(path) {
+      const res = await sbFetch(path);
+      return res.json();
+    }
+
+    async function loadPastMemories() {
+      const rows = await sbGet(`/rest/v1/memories?select=memory,created_at&order=created_at.desc&limit=${MEMORY_LIMIT}`);
+      if (!Array.isArray(rows)) return '';
+      return rows.map(r => `- ${r.memory}`).join('\n');
+    }
+
+
+    function esc(t) { const d = document.createElement('div'); d.textContent = t == null ? '' : String(t); return d.innerHTML; }
+
+    function renderStylePicker() {
+      const list = document.getElementById('style-list');
+      list.innerHTML = '';
+      _styles.forEach(st => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'style-option' + (_profile.biography_style_id === st.id ? ' selected' : '');
+        b.innerHTML = `<strong>${esc(st.display_name)}</strong><span>${esc(st.onboarding_tagline)}</span>`;
+        b.onclick = () => chooseStyle(st.id);
+        list.appendChild(b);
+      });
+    }
+
+    function showStylePicker() {
+      renderStylePicker();
+      document.getElementById('style-section').classList.add('visible');
+      document.getElementById('style-section').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    async function chooseStyle(id) {
+      const status = document.getElementById('style-status');
+      status.textContent = 'Saving…';
+      try {
+        const res = await sbFetch(`/rest/v1/profiles?id=eq.${_userId}`, {
+          method: 'PATCH',
+          headers: { 'Prefer': 'return=minimal' },
+          body: JSON.stringify({ biography_style_id: id, biography_style_onboarded: true })
+        });
+        if (!res.ok) throw new Error('save failed');
+        _profile.biography_style_id = id;
+        _profile.biography_style_onboarded = true;
+        status.textContent = '';
+        document.getElementById('style-section').classList.remove('visible');
+        updateCallConfig();
+      } catch (e) {
+        status.textContent = 'Could not save. Try again.';
+      }
+    }
+
+    function styleName() {
+      const st = _styles.find(s => s.id === _profile.biography_style_id);
+      return st ? st.display_name : 'Quiet Memoir';
+    }
+
+    function renderChapters() {
+      const list = document.getElementById('chapter-list');
+      if (!_chapters.length) {
+        list.innerHTML = '<p class="story-empty">Nothing written yet. Press “Tell your story” and start wherever you like: where you grew up, your first memory, or the day that changed everything.</p>';
+      } else {
+        list.innerHTML = '';
+        _chapters.forEach(c => {
+          const el = document.createElement('div');
+          el.className = 'chapter';
+          const meta = [c.life_period, c.period_start_year].filter(Boolean).join(' · ');
+          el.innerHTML = `<button type="button" class="link"><div class="chapter-title">${esc(c.title || 'Untitled')}</div>` +
+            `<div class="chapter-meta">${esc(meta)}</div></button><div class="chapter-text">${esc(c.draft_text)}</div>`;
+          el.querySelector('button').onclick = () => el.classList.toggle('open');
+          list.appendChild(el);
+        });
+      }
+      document.getElementById('story-section').classList.add('visible');
+    }
+
+    // A printable HTML draft of the book (chapters in life order).
+    function downloadDraft() {
+      const name = (_profile && _profile.name) || 'My';
+      const parts = _chapters.map(c =>
+        `<h2>${esc(c.title || 'Untitled')}</h2>` + (c.life_period ? `<p class="period">${esc(c.life_period)}</p>` : '') +
+        esc(c.draft_text).split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join(''));
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(name)} — draft</title>` +
+        `<style>body{font-family:Georgia,serif;max-width:38em;margin:3em auto;padding:0 1em;line-height:1.7;color:#222}` +
+        `h1{text-align:center;font-weight:normal}h2{margin-top:3em;font-weight:normal}.period{color:#777;font-style:italic}` +
+        `@media print{h2{page-break-before:always}}</style></head><body>` +
+        `<h1>${esc(name)}</h1><p style="text-align:center;color:#777">Draft · ${esc(styleName())} · ${new Date().toLocaleDateString()}</p>` +
+        (parts.join('') || '<p>No chapters yet.</p>') + `</body></html>`;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+      a.download = 'biography-draft.html';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }
+
+    async function loadStory() {
+      const [chapters, followups] = await Promise.all([
+        sbGet('/rest/v1/biography_chapters?select=title,life_period,period_start_year,draft_text,created_at&order=period_start_year.asc.nullslast,created_at.asc'),
+        sbGet('/rest/v1/biography_followups?select=question&status=in.(open,asked)&order=created_at.asc&limit=10')
+      ]);
+      _chapters = Array.isArray(chapters) ? chapters : [];
+      return Array.isArray(followups) ? followups.map(f => `- ${f.question}`).join('\n') : '';
+    }
+
+    let _baseVars = null;
+    function updateCallConfig() {
+      if (!_baseVars || !BIOGRAPHER_AGENT_ID) return; // no agent yet: keep the talk button off
+      const storySoFar = _chapters.map(c => `- ${c.title || 'Untitled'} (${[c.life_period, c.period_start_year].filter(Boolean).join(', ') || 'period unknown'})`).join('\n');
+      window.claeleCall = {
+        agentId: BIOGRAPHER_AGENT_ID,
+        dynamicVariables: {
+          ..._baseVars,
+          biography_style: styleName(),
+          story_so_far: storySoFar || 'Nothing recorded yet. This is the first session.',
+        },
+        userId: _userId
+      };
+    }
+
+    async function init() {
+      showScreen('screen-loading');
+
+      const raw = localStorage.getItem('claele_session');
+      if (!raw) { window.location.href = 'login.html'; return; }
+      let session;
+      try { session = JSON.parse(raw); } catch(e) { window.location.href = 'login.html'; return; }
+      const { access_token, user_id } = session;
+      if (!access_token || !user_id) { window.location.href = 'login.html'; return; }
+      _userId = user_id;
+      _session = session;
+
+      try {
+        const profiles = await sbGet(`/rest/v1/profiles?id=eq.${user_id}&select=name,user_context,approved,biography_style_id,biography_style_onboarded`);
+        _profile = Array.isArray(profiles) ? profiles[0] : null;
+      } catch(e) {}
+      if (!_profile || !_profile.approved) { showScreen('screen-pending'); return; }
+
+      let pastMemories = '', openQuestions = '';
+      try {
+        const [styles, mem, oq] = await Promise.all([
+          sbGet('/rest/v1/biography_styles?select=id,display_name,onboarding_tagline&active=eq.true&order=sort_order.asc'),
+          loadPastMemories(),
+          loadStory()
+        ]);
+        _styles = Array.isArray(styles) ? styles : [];
+        pastMemories = mem;
+        openQuestions = oq;
+      } catch(e) { console.warn(e); }
+
+      _baseVars = {
+        past_memories: pastMemories,
+        user_name: _profile.name || 'there',
+        user_context: _profile.user_context || '',
+        user_id: user_id,
+        open_questions: openQuestions || 'None yet.'
+      };
+      updateCallConfig();
+
+      showScreen('widget');
+      renderChapters();
+      if (!_profile.biography_style_onboarded) showStylePicker();
+      if (!BIOGRAPHER_AGENT_ID) {
+        document.getElementById('call-status').textContent = 'Biographer agent is not set up yet';
+        return; // keep the button disabled
+      }
+      window.dispatchEvent(new Event('claele:ready'));
+    }
+
+    // Transcript, chapter and follow-ups are written server-side from the
+    // ElevenLabs post-call webhook; refresh the story a bit after a session.
+    window.claeleOnCallEnd = function() {
+      setTimeout(async () => {
+        try { await loadStory(); renderChapters(); updateCallConfig(); } catch(e) {}
+      }, 45000);
+    };
+
+    init();
+  </script>
+  <script type="module">
+    import { ClaeleAvatar } from './avatar/avatar.js';
+
+    const btn = document.getElementById('talk-btn');
+    const statusEl = document.getElementById('call-status');
+    const STATUS = { idle: '', connecting: 'Connecting…', listening: 'Listening', speaking: 'Speaking' };
+    const IDLE_LABEL = 'Tell your story';
+
+    let avatar = null;
+    try {
+      avatar = await new ClaeleAvatar(document.getElementById('avatar-canvas'), { modelUrl: 'avatar/claele-head.glb' }).init();
+    } catch (e) {
+      console.warn('Avatar unavailable', e);
+      document.getElementById('avatar-stage').classList.add('no-webgl');
+    }
+
+    let conversation = null, conversationId = null, mode = 'idle';
+    function setMode(m) {
+      mode = m;
+      statusEl.textContent = STATUS[m] || '';
+      avatar?.setMode(m);
+      const live = m !== 'idle';
+      btn.classList.toggle('live', live);
+      btn.textContent = live ? 'End conversation' : IDLE_LABEL;
+    }
+
+    async function start() {
+      const cfg = window.claeleCall;
+      if (!cfg) return;
+      btn.disabled = true;
+      setMode('connecting');
+      try {
+        (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach((t) => t.stop()); // ask once, up front
+        conversation = await ElevenLabsClient.Conversation.startSession({
+          agentId: cfg.agentId,
+          connectionType: 'websocket', // needed for per-character audio timings
+          dynamicVariables: cfg.dynamicVariables,
+          userId: cfg.userId,
+          onConnect: ({ conversationId: id }) => { conversationId = id; },
+          onModeChange: ({ mode: m }) => setMode(m === 'speaking' ? 'speaking' : 'listening'),
+          onAudioAlignmentPlayback: ({ alignment }) => avatar?.onAlignment(alignment),
+          onInterruption: () => avatar?.interrupt(),
+          onDisconnect: () => end(true),
+          onError: (msg) => { console.warn('Conversation error', msg); },
+        });
+        conversationId = conversationId || conversation.getId?.();
+        avatar?.attach(conversation);
+        setMode('listening');
+      } catch (e) {
+        console.warn(e);
+        conversation = null;
+        setMode('idle');
+        statusEl.textContent = e && e.name === 'NotAllowedError' ? 'Microphone access is needed to talk' : 'Could not connect. Try again.';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function end(fromServer) {
+      const c = conversation;
+      conversation = null;
+      if (c && !fromServer) { try { await c.endSession(); } catch (e) {} }
+      avatar?.detach();
+      setMode('idle');
+      if (conversationId) window.claeleOnCallEnd(conversationId);
+      conversationId = null;
+    }
+
+    btn.addEventListener('click', () => (conversation || mode !== 'idle' ? end(false) : start()));
+    const enable = () => { btn.disabled = false; };
+    if (window.claeleCall) enable(); else window.addEventListener('claele:ready', enable, { once: true });
+    window.addEventListener('pagehide', () => { if (conversation) end(false); });
+  </script>
+</body>
+</html>

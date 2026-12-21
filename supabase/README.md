@@ -7,9 +7,12 @@ Replaces the old n8n workflows (`claele-memory-load`, `claele-post-call`,
 |---|---|
 | `migrations/20261221100000_claele_schema.sql` | Tables (`profiles`, `memories`, `processed_conversations`, `biography_*`), RLS, column grants (users can't change `approved`), `handle_new_user` trigger, `get_biography_style` |
 | `functions/elevenlabs-post-call` | ElevenLabs post-call webhook (`post_call_transcription`), HMAC check, Claude extracts memories into `memories`; idempotent per `conversation_id`. Deploy with `verify_jwt = false`. |
+| `migrations/20261221150000_biographer.sql` | Biographer: chapter ordering fields, follow-up answers, own-row deletes, FKs to `auth.users` |
 | `functions/build-profile` | Gemini export -> `profiles.user_context` via Claude; caller's own token. Deploy with `verify_jwt = false` (the function checks the token). |
 
-Secrets (Edge Functions -> Secrets): `ANTHROPIC_API_KEY`, `ELEVENLABS_WEBHOOK_SECRET`.
+Secrets (Edge Functions -> Secrets): `ANTHROPIC_API_KEY`, `ELEVENLABS_WEBHOOK_SECRET`,
+`BIOGRAPHER_AGENT_ID` (not secret: conversations with that agent also become transcript,
+chapter draft and follow-up questions; see `docs/biographer-agent.md`).
 Without them the functions answer with a readable error.
 
 Project: `claele`, ref `fzgaarcrfkdyelzrzuma`, region eu-west-2, in the owner's new
