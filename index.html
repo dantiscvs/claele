@@ -340,11 +340,14 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 
   <script>
-    const SB_URL = 'https://rzkykbwszqcpxrggmivr.supabase.co';
-    const SB_KEY = 'sb_publishable_5gzlAh1HwhMVCn41k6-Jxg_PsnsRlHB';
-    const N8N_UPDATE_CONTEXT = 'https://theadventure.app.n8n.cloud/webhook/claele-update-context';
+    const SB_URL = '__SB_URL__';
+    const SB_KEY = '__SB_KEY__';
+    const BUILD_PROFILE_URL = SB_URL + '/functions/v1/build-profile';
+    const MAX_GEMINI_CHARS = 500000;
+    const MEMORY_LIMIT = 30;
 
     let _userId = null;
+    let _session = null;
     let _currentContext = '';
 
     function showScreen(id) {
@@ -398,7 +401,7 @@
     });
 
     async function extractGeminiContent(file) {
-      if (!file.name.endsWith('.zip')) return file.text();
+      if (!file.name.endsWith('.zip')) return (await file.text()).slice(0, MAX_GEMINI_CHARS);
       const zip = await JSZip.loadAsync(file);
       const files = Object.values(zip.files).filter(f => !f.dir);
       const scored = files.map(f => {
@@ -411,7 +414,19 @@
         return { f, s };
       }).sort((a, b) => b.s - a.s);
       if (!scored.length) throw new Error('No data found in ZIP');
-      return scored[0].f.async('text');
+      return (await scored[0].f.async('text')).slice(0, MAX_GEMINI_CHARS);
+    }
+
+    // Sends a Gemini export to the build-profile Edge Function, which asks
+    // Claude for a profile and saves it as profiles.user_context.
+    async function buildProfile(geminiContent) {
+      const res = await sbFetch(BUILD_PROFILE_URL, {
+        method: 'POST',
+        body: JSON.stringify({ gemini_content: geminiContent })
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Profile build failed');
+      return d.user_context || '';
     }
 
     async function saveContext() {
@@ -429,30 +444,29 @@
       status.textContent = file ? 'Extracting from ZIP…' : 'Saving…';
 
       try {
-        const body = { user_id: _userId };
+        let newContext = text;
 
         if (file) {
           status.textContent = 'Reading ZIP…';
-          body.gemini_content = await extractGeminiContent(file);
+          const geminiContent = await extractGeminiContent(file);
           status.textContent = 'Building your profile with Claude…';
+          newContext = await buildProfile(geminiContent);
         } else {
-          body.user_context = text;
+          const res = await sbFetch(`/rest/v1/profiles?id=eq.${_userId}`, {
+            method: 'PATCH',
+            headers: { 'Prefer': 'return=minimal' },
+            body: JSON.stringify({ user_context: text })
+          });
+          if (!res.ok) throw new Error('Save failed');
         }
-
-        const res = await fetch(N8N_UPDATE_CONTEXT, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        });
-
-        if (!res.ok) throw new Error('Save failed');
 
         status.textContent = file
           ? 'Done — Claele will know you better next conversation.'
           : 'Saved.';
 
         // Refresh display
-        _currentContext = text || '(generated from ZIP — refresh to see)';
+        _currentContext = newContext;
+        if (window.claeleCall) window.claeleCall.dynamicVariables.user_context = newContext;
         renderContextSection(_currentContext);
         document.getElementById('ctx-form').classList.remove('visible');
         document.getElementById('ctx-file').value = '';
@@ -460,21 +474,75 @@
         document.getElementById('ctx-upload-zone').classList.remove('has-file');
 
       } catch(e) {
+        console.warn(e);
         status.textContent = 'Something went wrong. Try again.';
       } finally {
         btn.disabled = false;
       }
     }
 
-    async function sbGet(path, token) {
-      const res = await fetch(SB_URL + path, {
+    // Exchanges the stored refresh token for a new access token (they last ~1h).
+    async function refreshSession() {
+      if (!_session || !_session.refresh_token) return false;
+      try {
+        const res = await fetch(SB_URL + '/auth/v1/token?grant_type=refresh_token', {
+          method: 'POST',
+          headers: { 'apikey': SB_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: _session.refresh_token })
+        });
+        if (!res.ok) return false;
+        const d = await res.json();
+        _session = { access_token: d.access_token, refresh_token: d.refresh_token, user_id: d.user.id };
+        localStorage.setItem('claele_session', JSON.stringify(_session));
+        return true;
+      } catch(e) { return false; }
+    }
+
+    // fetch() against Supabase with the user's token; refreshes once on 401,
+    // and sends the user back to sign in if the session can't be renewed.
+    async function sbFetch(pathOrUrl, opts = {}, retried = false) {
+      const url = pathOrUrl.startsWith('http') ? pathOrUrl : SB_URL + pathOrUrl;
+      const res = await fetch(url, {
+        ...opts,
         headers: {
           'apikey': SB_KEY,
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
+          'Authorization': `Bearer ${_session.access_token}`,
+          'Content-Type': 'application/json',
+          ...(opts.headers || {})
         }
       });
+      if (res.status === 401 && !retried) {
+        if (await refreshSession()) return sbFetch(pathOrUrl, opts, true);
+        signOut();
+        throw new Error('Session expired');
+      }
+      return res;
+    }
+
+    async function sbGet(path) {
+      const res = await sbFetch(path);
       return res.json();
+    }
+
+    async function loadPastMemories() {
+      const rows = await sbGet(`/rest/v1/memories?select=memory,created_at&order=created_at.desc&limit=${MEMORY_LIMIT}`);
+      if (!Array.isArray(rows)) return '';
+      return rows.map(r => `- ${r.memory}`).join('\n');
+    }
+
+    // A Gemini export picked at registration, before there was a session to send it with.
+    async function buildPendingProfile() {
+      let pending = null;
+      try { pending = JSON.parse(localStorage.getItem('claele_pending_gemini') || 'null'); } catch(e) {}
+      if (!pending || pending.user_id !== _userId || !pending.content) return;
+      try {
+        const ctx = await buildProfile(pending.content);
+        localStorage.removeItem('claele_pending_gemini');
+        if (window.claeleCall) window.claeleCall.dynamicVariables.user_context = ctx;
+        if (document.getElementById('context-section').classList.contains('visible')) renderContextSection(ctx);
+      } catch(e) {
+        console.warn('Building profile from Gemini export failed', e);
+      }
     }
 
     async function init() {
@@ -489,22 +557,20 @@
       if (!access_token || !user_id) { window.location.href = 'login.html'; return; }
 
       _userId = user_id;
+      _session = session;
 
       let profile = null;
       try {
-        const profiles = await sbGet(`/rest/v1/profiles?id=eq.${user_id}&select=name,user_context,approved`, access_token);
+        const profiles = await sbGet(`/rest/v1/profiles?id=eq.${user_id}&select=name,user_context,approved`);
         profile = Array.isArray(profiles) ? profiles[0] : null;
       } catch(e) {}
 
       if (!profile) { showScreen('screen-pending'); return; }
+      buildPendingProfile(); // runs in the background; needs only a profile, not approval
       if (!profile.approved) { showScreen('screen-pending'); return; }
 
       let pastMemories = '';
-      try {
-        const r = await fetch(`https://theadventure.app.n8n.cloud/webhook/claele-memory-load?user_id=${encodeURIComponent(user_id)}`);
-        const d = await r.json();
-        if (d.memories) pastMemories = d.memories;
-      } catch(e) {}
+      try { pastMemories = await loadPastMemories(); } catch(e) {}
 
       window.claeleCall = {
         agentId: 'agent_4001kyds411mf0ht9ahcn81rc5bt',
@@ -521,17 +587,10 @@
       window.dispatchEvent(new Event('claele:ready'));
     }
 
-    // Sent once per conversation, when it ends: builds Claele's memory in n8n.
-    const _postCallSent = new Set();
-    window.claeleOnCallEnd = function(conversationId) {
-      if (!conversationId || _postCallSent.has(conversationId) || !_userId) return;
-      _postCallSent.add(conversationId);
-      fetch('https://theadventure.app.n8n.cloud/webhook/claele-post-call', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversation_id: conversationId, user_id: _userId })
-      }).catch(() => {});
-    };
+    // Called when a conversation ends. Memories are now built server-side:
+    // ElevenLabs sends its post-call webhook to the elevenlabs-post-call Edge
+    // Function, so there is nothing to send from the browser.
+    window.claeleOnCallEnd = function(conversationId) {};
 
     init();
   </script>

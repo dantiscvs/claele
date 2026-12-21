@@ -233,9 +233,8 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
   <script>
-    const SB_URL = 'https://rzkykbwszqcpxrggmivr.supabase.co';
-    const SB_KEY = 'sb_publishable_5gzlAh1HwhMVCn41k6-Jxg_PsnsRlHB';
-    const N8N_REGISTER = 'https://theadventure.app.n8n.cloud/webhook/claele-register';
+    const SB_URL = '__SB_URL__';
+    const SB_KEY = '__SB_KEY__';
     const sb = window.supabase.createClient(SB_URL, SB_KEY);
 
     const fileInput = document.getElementById('gemini-file');
@@ -292,7 +291,10 @@
         const { data, error } = await sb.auth.signUp({
           email,
           password,
-          options: { emailRedirectTo: 'https://dantiscvs.github.io/claele/login.html' }
+          options: {
+            emailRedirectTo: 'https://dantiscvs.github.io/claele/login.html',
+            data: { name } // the profile row is created from this by a database trigger
+          }
         });
         if (error) throw new Error(error.message);
         const user_id = data.user?.id;
@@ -305,12 +307,27 @@
           gemini_content = await extractGeminiContent(file);
         }
 
-        // 3. Send to n8n registration workflow (creates profile + processes Gemini)
-        await fetch(N8N_REGISTER, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id, name, email, gemini_content })
-        }).catch(() => {}); // Non-blocking — profile can be created even if this times out
+        // 3. Build the profile from the Gemini export (build-profile Edge Function).
+        //    Without a session yet (email confirmation pending), keep the export and
+        //    index.html sends it after the first sign-in.
+        if (gemini_content) {
+          if (data.session) {
+            btn.textContent = 'Building your profile...';
+            await fetch(SB_URL + '/functions/v1/build-profile', {
+              method: 'POST',
+              headers: {
+                'apikey': SB_KEY,
+                'Authorization': `Bearer ${data.session.access_token}`,
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify({ gemini_content })
+            }).catch(() => {}); // non-blocking: the context can be added later on the main page
+          } else {
+            try {
+              localStorage.setItem('claele_pending_gemini', JSON.stringify({ user_id, content: gemini_content }));
+            } catch (e) {} // storage full or blocked: the export can be uploaded later on the main page
+          }
+        }
 
         // 4. Show pending screen
         document.getElementById('form').style.display = 'none';
