@@ -12,26 +12,23 @@ Replaces the old n8n workflows (`claele-memory-load`, `claele-post-call`,
 Secrets (Edge Functions -> Secrets): `ANTHROPIC_API_KEY`, `ELEVENLABS_WEBHOOK_SECRET`.
 Without them the functions answer with a readable error.
 
-The HTML files hold `__SB_URL__` / `__SB_KEY__` placeholders on this branch until the
-new project exists; replace them with the project URL and its publishable key.
+Project: `claele`, ref `fzgaarcrfkdyelzrzuma`, region eu-west-2, in the owner's new
+organization (free plan). The HTML files point at it with its publishable key.
 
 ## Status of the move (2026-12-21)
 
-Done on branch `claude/supabase-migration`: migration, both functions, page changes,
-`tests/e2e.mjs` (mock mode passes).
+Done:
+- both migrations applied; data imported from the cluster backup (never committed):
+  9 `biography_styles`, 1 `auth.users` row with its password hash + `auth.identities`
+  (`email`), 1 profile (approved), 8 memories; old `allow_all` policies not carried over
+- SQL tests: RLS isolation between two users, anon sees only `biography_styles`,
+  users can't set `approved`, insert memories or profiles, trigger creates unapproved profiles
+- both functions deployed (`verify_jwt = false`), tested with signed sample webhooks
+  (bad/old signature, other event types, unknown user, duplicate delivery, Claude failure
+  releases the claim) and without secrets
+- `tests/e2e.mjs` passes in mock and real mode (temporary test account, deleted)
+- Auth URL configuration set; advisors clean except the intentional
+  `processed_conversations` (service role only) and leaked-password protection (Pro plan)
 
-Still to do, once the new project `claele` (eu-west-1, free plan, in the owner's new
-organization) exists:
-
-1. Apply the migration; import data from the cluster backup
-   (`db_cluster-23-09-2026@14-42-48.backup.gz`, never committed: it holds personal data):
-   `biography_styles` (9), the one `auth.users` row with its password hash plus its
-   `auth.identities` row (provider `email`), `profiles` (1, upsert after the trigger),
-   `memories` (8). Do not carry over the old `allow_all` policies.
-2. SQL tests: RLS isolation between two users, anon sees only `biography_styles`,
-   a user can't set `approved`, the trigger, row counts.
-3. Deploy both functions, test with a signed sample webhook and without secrets.
-4. Replace the placeholders, run `node tests/e2e.mjs` in real mode, run `get_issues`.
-5. Auth -> URL Configuration: Site URL `https://dantiscvs.github.io/claele/`,
-   redirects `.../login.html` and `.../reset-password.html`.
-6. Push to `master` only after the owner says so.
+Owner still has to: set `ANTHROPIC_API_KEY` and `ELEVENLABS_WEBHOOK_SECRET`, add the
+post-call webhook in ElevenLabs, and approve `master`.

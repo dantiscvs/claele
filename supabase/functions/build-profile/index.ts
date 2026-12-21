@@ -61,6 +61,11 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json(405, { error: "POST only" });
 
+  // Read the whole body before any early return: answering before the upload
+  // is consumed leaves the client hanging behind the Supabase gateway.
+  const raw = await req.text();
+  if (raw.length > MAX_BODY_BYTES) return json(413, { error: `export too large (max ${MAX_BODY_BYTES} bytes)` });
+
   const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token) return json(401, { error: "missing Authorization: Bearer <access token>" });
 
@@ -69,11 +74,6 @@ Deno.serve(async (req) => {
   const { data: userData, error: userError } = await db.auth.getUser(token);
   if (userError || !userData?.user) return json(401, { error: "invalid or expired session, sign in again" });
   const userId = userData.user.id;
-
-  const length = Number(req.headers.get("content-length") ?? 0);
-  if (length > MAX_BODY_BYTES) return json(413, { error: `export too large (max ${MAX_BODY_BYTES} bytes)` });
-  const raw = await req.text();
-  if (raw.length > MAX_BODY_BYTES) return json(413, { error: `export too large (max ${MAX_BODY_BYTES} bytes)` });
 
   let body: { gemini_content?: unknown };
   try {

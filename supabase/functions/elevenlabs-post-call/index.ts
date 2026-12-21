@@ -135,6 +135,7 @@ async function extractMemories(apiKey: string, userName: string, knownContext: s
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json(405, { error: "POST only" });
+  const raw = await req.text(); // read fully before any early return
 
   const secret = Deno.env.get("ELEVENLABS_WEBHOOK_SECRET");
   if (!secret) {
@@ -143,7 +144,6 @@ Deno.serve(async (req) => {
     });
   }
 
-  const raw = await req.text();
   const sigError = await verifySignature(req.headers.get("elevenlabs-signature"), raw, secret);
   if (sigError) return json(401, { error: `invalid signature: ${sigError}` });
 
